@@ -1,4 +1,4 @@
-#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+﻿#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "ImFileDialog.h"
@@ -7,10 +7,10 @@
 #include <algorithm>
 #include <sys/stat.h>
 #define IMGUI_DEFINE_MATH_OPERATORS
-#include <imgui/imgui.h>
-#include <imgui/imgui_internal.h>
+#include <imgui.h>
+#include <imgui_internal.h>
 
-#define STB_IMAGE_IMPLEMENTATION
+//#define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
 #ifdef _WIN32
@@ -24,7 +24,7 @@
 #include <pwd.h>
 #endif
 
-#define ICON_SIZE ImGui::GetFont()->FontSize + 3
+#define ICON_SIZE ImGui::GetFontSize() + 3
 #define GUI_ELEMENT_SIZE std::max(GImGui->FontSize + 10.f, 24.f)
 #define DEFAULT_ICON_SIZE 32
 #define PI 3.141592f
@@ -514,6 +514,122 @@ namespace ifd {
 
 		return isMe && !m_isOpen;
 	}
+
+	bool FileDialog::SetDocking(const std::string& key, const std::string& title, const std::string& filter, bool isMultiselect, const std::string& startingDir)
+	{
+		if (!m_currentKey.empty())
+			return false;
+
+		m_currentKey = key;
+		m_currentTitle = title + "###" + key;
+		m_isOpen = true;
+		m_calledOpenPopup = false;
+		m_result.clear();
+		m_inputTextbox[0] = 0;
+		m_selections.clear();
+		m_selectedFileItem = -1;
+		m_isMultiselect = isMultiselect;
+		m_type = IFD_DIALOG_FILE;
+
+		m_parseFilter(filter);
+		if (!startingDir.empty())
+			m_setDirectory(std::filesystem::u8path(startingDir), false);
+		else
+			m_setDirectory(m_currentDirectory, false); // refresh contents
+
+		return true;
+	}
+
+	bool FileDialog::DockingRender(const std::string& key)
+	{
+		bool isMe = m_currentKey == key;
+
+		if (ImGui::Begin(m_currentTitle.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar)) {
+			/***** TOP BAR *****/
+			bool noBackHistory = m_backHistory.empty(), noForwardHistory = m_forwardHistory.empty();
+
+			ImGui::PushStyleColor(ImGuiCol_Button, 0);
+			if (noBackHistory) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+			if (ImGui::ArrowButtonEx("##back", ImGuiDir_Left, ImVec2(GUI_ELEMENT_SIZE, GUI_ELEMENT_SIZE), m_backHistory.empty() * ImGuiItemFlags_Disabled)) {
+				std::filesystem::path newPath = m_backHistory.top();
+				m_backHistory.pop();
+				m_forwardHistory.push(m_currentDirectory);
+
+				m_setDirectory(newPath, false);
+			}
+			if (noBackHistory) ImGui::PopStyleVar();
+			ImGui::SameLine();
+
+			if (noForwardHistory) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+			if (ImGui::ArrowButtonEx("##forward", ImGuiDir_Right, ImVec2(GUI_ELEMENT_SIZE, GUI_ELEMENT_SIZE), m_forwardHistory.empty() * ImGuiItemFlags_Disabled)) {
+				std::filesystem::path newPath = m_forwardHistory.top();
+				m_forwardHistory.pop();
+				m_backHistory.push(m_currentDirectory);
+
+				m_setDirectory(newPath, false);
+			}
+			if (noForwardHistory) ImGui::PopStyleVar();
+			ImGui::SameLine();
+
+			if (ImGui::ArrowButtonEx("##up", ImGuiDir_Up, ImVec2(GUI_ELEMENT_SIZE, GUI_ELEMENT_SIZE))) {
+				if (m_currentDirectory.has_parent_path())
+					m_setDirectory(m_currentDirectory.parent_path());
+			}
+
+			std::filesystem::path curDirCopy = m_currentDirectory;
+			if (PathBox("##pathbox", curDirCopy, m_pathBuffer, ImVec2(-250, GUI_ELEMENT_SIZE)))
+				m_setDirectory(curDirCopy);
+			ImGui::SameLine();
+
+			if (FavoriteButton("##dirfav", std::count(m_favorites.begin(), m_favorites.end(), m_currentDirectory.u8string()))) {
+				if (std::count(m_favorites.begin(), m_favorites.end(), m_currentDirectory.u8string()))
+					RemoveFavorite(m_currentDirectory.u8string());
+				else
+					AddFavorite(m_currentDirectory.u8string());
+			}
+			ImGui::SameLine();
+			ImGui::PopStyleColor();
+
+			if (ImGui::InputTextEx("##searchTB", "Search", m_searchBuffer, 128, ImVec2(-FLT_MIN, GUI_ELEMENT_SIZE), 0)) // TODO: no hardcoded literals
+				m_setDirectory(m_currentDirectory, false); // refresh
+
+
+
+			/***** CONTENT *****/
+			if (ImGui::BeginTable("##table", 2, ImGuiTableFlags_Resizable, ImVec2(0, 0))) {
+				ImGui::TableSetupColumn("##tree", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+				ImGui::TableSetupColumn("##content", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableNextRow();
+
+				// the tree on the left side
+				ImGui::TableSetColumnIndex(0);
+				ImGui::BeginChild("##treeContainer", ImVec2(0, 0));
+				for (auto node : m_treeCache)
+					m_renderTree(node);
+				ImGui::EndChild();
+
+				// content on the right side
+				ImGui::TableSetColumnIndex(1);
+				ImGui::BeginChild("##contentContainer", ImVec2(0, 0));
+				m_renderContent();
+				ImGui::EndChild();
+				if (ImGui::IsItemHovered() && ImGui::GetIO().KeyCtrl && ImGui::GetIO().MouseWheel != 0.0f) {
+					m_zoom = std::min<float>(25.0f, std::max<float>(1.0f, m_zoom + ImGui::GetIO().MouseWheel));
+					m_refreshIconPreview();
+				}
+
+				// New file, New directory and Delete popups
+				m_renderPopups();
+
+				ImGui::EndTable();
+
+				ImGui::End();
+			}
+		}
+		
+		return true;
+	}
+
 	void FileDialog::Close()
 	{
 		m_currentKey.clear();
@@ -1155,6 +1271,16 @@ namespace ifd {
 					// size
 					ImGui::TableSetColumnIndex(2);
 					ImGui::Text("%.3f KiB", entry.Size/1024.0f);
+
+					if (ImGui::BeginDragDropSource()) {
+						// 设置拖放载荷
+						const std::string pathStr = entry.Path.u8string();
+						ImGui::SetDragDropPayload("RESOURCE_PATH", pathStr.c_str(), pathStr.size() + 1);
+
+						// 拖放预览
+						ImGui::Text("拖动 %s", entry.Path.filename().u8string().c_str());
+						ImGui::EndDragDropSource();
+					}
 				}
 
 				ImGui::EndTable();
@@ -1177,7 +1303,7 @@ namespace ifd {
 
 				bool isSelected = std::count(m_selections.begin(), m_selections.end(), entry.Path);
 
-				if (FileIcon(filename.c_str(), isSelected, entry.HasIconPreview ? entry.IconPreview : (ImTextureID)m_getIcon(entry.Path), ImVec2(32 + 16 * m_zoom, 32 + 16 * m_zoom), entry.HasIconPreview, entry.IconPreviewWidth, entry.IconPreviewHeight)) {
+				if (FileIcon(filename.c_str(), isSelected, entry.HasIconPreview ? (ImTextureID)entry.IconPreview : (ImTextureID)m_getIcon(entry.Path), ImVec2(32 + 16 * m_zoom, 32 + 16 * m_zoom), entry.HasIconPreview, entry.IconPreviewWidth, entry.IconPreviewHeight)) {
 					std::error_code ec;
 					bool isDir = std::filesystem::is_directory(entry.Path, ec);
 
@@ -1197,6 +1323,16 @@ namespace ifd {
 				if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
 					m_selectedFileItem = fileId;
 				fileId++;
+
+				if (ImGui::BeginDragDropSource()) {
+					// 设置拖放载荷
+					const std::string pathStr = entry.Path.u8string();
+					ImGui::SetDragDropPayload("RESOURCE_PATH", pathStr.c_str(), pathStr.size() + 1);
+
+					// 拖放预览
+					ImGui::Text("拖动 %s", entry.Path.filename().u8string().c_str());
+					ImGui::EndDragDropSource();
+				}
 			}
 		}
 	}

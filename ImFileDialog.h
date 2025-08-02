@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <ctime>
 #include <stack>
 #include <string>
@@ -30,6 +30,9 @@ namespace ifd {
 		bool Open(const std::string& key, const std::string& title, const std::string& filter, bool isMultiselect = false, const std::string& startingDir = "");
 
 		bool IsDone(const std::string& key);
+
+		bool SetDocking(const std::string& key, const std::string& title, const std::string& filter, bool isMultiselect = false, const std::string& startingDir = "");
+		bool DockingRender(const std::string& key);
 
 		inline bool HasResult() { return m_result.size(); }
 		inline const std::filesystem::path& GetResult() { return m_result[0]; }
